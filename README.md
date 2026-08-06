@@ -14,7 +14,7 @@ Coresubrouter 是 SubRouterAI 对外协作的 AI 调用核心。仓库聚焦模�
 
 ## 本地验证
 
-需要 Go 1.25.1 或更高版本：
+需要 Go 1.25.12 或更高版本：
 
 ```bash
 go test ./...
