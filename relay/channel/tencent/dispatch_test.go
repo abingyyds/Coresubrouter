@@ -25,18 +25,18 @@ func TestDispatchAdaptorInit(t *testing.T) {
 		},
 		{
 			name:        "TokenHub key rewrites default base URL",
-			apiKey:      "sk-xxxxxxxxxxxxxxxx",
+			apiKey:      "sk-test",
 			baseURL:     constant.ChannelBaseURLs[constant.ChannelTypeTencent],
 			wantBaseURL: tokenHubBaseURL,
 		},
 		{
 			name:        "TokenHub key rewrites empty base URL",
-			apiKey:      "sk-xxxxxxxxxxxxxxxx",
+			apiKey:      "sk-test",
 			wantBaseURL: tokenHubBaseURL,
 		},
 		{
 			name:        "TokenHub key preserves custom base URL",
-			apiKey:      "sk-xxxxxxxxxxxxxxxx",
+			apiKey:      "sk-test",
 			baseURL:     "https://proxy.example.com",
 			wantBaseURL: "https://proxy.example.com",
 		},

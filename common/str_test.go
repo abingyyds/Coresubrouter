@@ -40,7 +40,7 @@ func TestStripSensitiveURLsRemovesBareDomains(t *testing.T) {
 }
 
 func TestSensitiveMasksRemoveCredentialForms(t *testing.T) {
-	secret := "sk-upstream-secret-value-123"
+	secret := "placeholder-upstream-credential"
 	in := `Authorization: Bearer ` + secret + ` x-api-key=` + secret + ` access_token: "` + secret + `" private_key: "` + secret + `" {"authorization":"Bearer ` + secret + `","api_key":"` + secret + `"}`
 	for name, got := range map[string]string{
 		"preview": LocalLogPreview(in),
