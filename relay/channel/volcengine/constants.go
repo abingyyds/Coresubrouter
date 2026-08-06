@@ -1,0 +1,25 @@
+package volcengine
+
+import "github.com/abingyyds/Coresubrouter/constant"
+
+var ModelList = append(
+	[]string{
+		"Doubao-pro-128k",
+		"Doubao-pro-32k",
+		"Doubao-pro-4k",
+		"Doubao-lite-128k",
+		"Doubao-lite-32k",
+		"Doubao-lite-4k",
+		"Doubao-embedding",
+		"doubao-seedream-4-0-250828",
+		"seedream-4-0-250828",
+		"doubao-seed-1-6-thinking-250715",
+		"seed-1-6-thinking-250715",
+	},
+	append(
+		constant.GetOfficialChannelModelList(constant.ChannelTypeDoubaoVideo),
+		"seedance-1-0-pro-250528",
+	)...,
+)
+
+var ChannelName = "volcengine"

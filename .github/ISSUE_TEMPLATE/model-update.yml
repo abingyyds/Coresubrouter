@@ -1,0 +1,36 @@
+name: Model update
+description: Add, rename, or update a model capability
+title: "[Model] "
+labels: [model]
+body:
+  - type: input
+    id: provider
+    attributes:
+      label: Provider
+    validations:
+      required: true
+  - type: input
+    id: models
+    attributes:
+      label: Model IDs
+    validations:
+      required: true
+  - type: input
+    id: docs
+    attributes:
+      label: Official documentation
+    validations:
+      required: true
+  - type: textarea
+    id: changes
+    attributes:
+      label: Required changes
+    validations:
+      required: true
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety
+      options:
+        - label: I did not include credentials or production data.
+          required: true

@@ -1,0 +1,30 @@
+name: Channel update
+description: Add or fix a provider channel adaptor
+title: "[Channel] "
+labels: [channel]
+body:
+  - type: input
+    id: provider
+    attributes:
+      label: Provider
+    validations:
+      required: true
+  - type: input
+    id: docs
+    attributes:
+      label: Official API documentation
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Current and expected behavior
+    validations:
+      required: true
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety
+      options:
+        - label: I used only redacted requests and placeholder credentials.
+          required: true

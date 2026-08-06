@@ -1,0 +1,242 @@
+package billingexpr
+
+import (
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/expr-lang/expr"
+	"github.com/expr-lang/expr/vm"
+	"github.com/tidwall/gjson"
+)
+
+// RunExpr compiles (with cache) and executes an expression string.
+// The environment exposes:
+//   - p, c             — prompt / completion tokens (auto-excluding separately-priced sub-categories)
+//   - len              — total input context length for tier conditions (never reduced by sub-category exclusion)
+//   - cr, cc, cc1h     — cache read / creation / creation-1h tokens
+//   - tier(name, value) — trace callback that records which tier matched
+//   - max, min, abs, ceil, floor — standard math helpers
+//
+// Returns the resulting float64 quota (before group ratio) and a TraceResult
+// with side-channel info captured by tier() during execution.
+func RunExpr(exprStr string, params TokenParams) (float64, TraceResult, error) {
+	return RunExprWithRequest(exprStr, params, RequestInput{})
+}
+
+func RunExprWithRequest(exprStr string, params TokenParams, request RequestInput) (float64, TraceResult, error) {
+	prog, err := CompileFromCache(exprStr)
+	if err != nil {
+		return 0, TraceResult{}, err
+	}
+	return runProgram(prog, params, request)
+}
+
+// RunExprByHash is like RunExpr but accepts a pre-computed hash for the cache
+// lookup, avoiding a redundant SHA-256 computation when the caller already
+// holds BillingSnapshot.ExprHash.
+func RunExprByHash(exprStr, hash string, params TokenParams) (float64, TraceResult, error) {
+	return RunExprByHashWithRequest(exprStr, hash, params, RequestInput{})
+}
+
+func RunExprByHashWithRequest(exprStr, hash string, params TokenParams, request RequestInput) (float64, TraceResult, error) {
+	prog, err := CompileFromCacheByHash(exprStr, hash)
+	if err != nil {
+		return 0, TraceResult{}, err
+	}
+	return runProgram(prog, params, request)
+}
+
+func runProgram(prog *vm.Program, params TokenParams, request RequestInput) (float64, TraceResult, error) {
+	trace := TraceResult{}
+	headers := normalizeHeaders(request.Headers)
+
+	env := map[string]interface{}{
+		"p":     params.P,
+		"c":     params.C,
+		"len":   params.Len,
+		"cr":    params.CR,
+		"cc":    params.CC,
+		"cc1h":  params.CC1h,
+		"img":   params.Img,
+		"img_o": params.ImgO,
+		"ai":    params.AI,
+		"ao":    params.AO,
+		"tier": func(name string, value float64) float64 {
+			trace.MatchedTier = name
+			trace.Cost = value
+			return value
+		},
+		"header": func(key string) string {
+			return headers[strings.ToLower(strings.TrimSpace(key))]
+		},
+		"param": func(path string) interface{} {
+			path = strings.TrimSpace(path)
+			if path == "" || len(request.Body) == 0 {
+				return nil
+			}
+			result := gjson.GetBytes(request.Body, path)
+			if !result.Exists() {
+				return nil
+			}
+			return result.Value()
+		},
+		"has": func(source interface{}, substr string) bool {
+			if source == nil || substr == "" {
+				return false
+			}
+			return strings.Contains(fmt.Sprint(source), substr)
+		},
+		"hour":       func(tz string) int { return timeInZone(tz).Hour() },
+		"minute":     func(tz string) int { return timeInZone(tz).Minute() },
+		"weekday":    func(tz string) int { return int(timeInZone(tz).Weekday()) },
+		"month":      func(tz string) int { return int(timeInZone(tz).Month()) },
+		"day":        func(tz string) int { return timeInZone(tz).Day() },
+		"max":        math.Max,
+		"min":        math.Min,
+		"abs":        math.Abs,
+		"ceil":       math.Ceil,
+		"floor":      math.Floor,
+		"float":      toFloat64,
+		"strlen":     stringLength,
+		"first":      firstNonEmptyValue,
+		"megapixels": imageMegapixels,
+	}
+
+	out, err := expr.Run(prog, env)
+	if err != nil {
+		return 0, trace, fmt.Errorf("expr run error: %w", err)
+	}
+	f, ok := out.(float64)
+	if !ok {
+		return 0, trace, fmt.Errorf("expr result is %T, want float64", out)
+	}
+	return f, trace, nil
+}
+
+func stringLength(value interface{}) float64 {
+	if value == nil {
+		return 0
+	}
+	return float64(len([]rune(strings.TrimSpace(fmt.Sprint(value)))))
+}
+
+func firstNonEmptyValue(values ...interface{}) interface{} {
+	for _, value := range values {
+		if value == nil {
+			continue
+		}
+		switch v := value.(type) {
+		case string:
+			if strings.TrimSpace(v) == "" {
+				continue
+			}
+		}
+		return value
+	}
+	return nil
+}
+
+func toFloat64(value interface{}) float64 {
+	switch v := value.(type) {
+	case float64:
+		return v
+	case float32:
+		return float64(v)
+	case int:
+		return float64(v)
+	case int64:
+		return float64(v)
+	case int32:
+		return float64(v)
+	case uint:
+		return float64(v)
+	case uint64:
+		return float64(v)
+	case uint32:
+		return float64(v)
+	case string:
+		text := strings.ToLower(strings.TrimSpace(v))
+		if f, err := strconv.ParseFloat(text, 64); err == nil {
+			return f
+		}
+		// Several media APIs encode a duration in seconds as an enum such as
+		// "6s". Treat only explicit second suffixes as numeric so billing
+		// expressions can price the exact request without accepting arbitrary
+		// unit conversions.
+		for _, suffix := range []string{"seconds", "second", "secs", "sec", "s"} {
+			if strings.HasSuffix(text, suffix) {
+				if f, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(text, suffix)), 64); err == nil {
+					return f
+				}
+				break
+			}
+		}
+		return 0
+	default:
+		return 0
+	}
+}
+
+func imageMegapixels(value interface{}) float64 {
+	width, height := 0.0, 0.0
+	switch typed := value.(type) {
+	case map[string]interface{}:
+		width = toFloat64(typed["width"])
+		height = toFloat64(typed["height"])
+	case string:
+		normalized := strings.ToLower(strings.TrimSpace(typed))
+		namedSizes := map[string][2]float64{
+			"square":         {512, 512},
+			"square_hd":      {1024, 1024},
+			"portrait_4_3":   {768, 1024},
+			"portrait_16_9":  {576, 1024},
+			"landscape_4_3":  {1024, 768},
+			"landscape_16_9": {1024, 576},
+		}
+		if size, ok := namedSizes[normalized]; ok {
+			width, height = size[0], size[1]
+			break
+		}
+		normalized = strings.ReplaceAll(normalized, "*", "x")
+		parts := strings.Split(normalized, "x")
+		if len(parts) == 2 {
+			width, _ = strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
+			height, _ = strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
+		}
+	}
+	if width <= 0 || height <= 0 {
+		return 0
+	}
+	return width * height / 1_000_000
+}
+
+func timeInZone(tz string) time.Time {
+	tz = strings.TrimSpace(tz)
+	if tz == "" {
+		return time.Now().UTC()
+	}
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		return time.Now().UTC()
+	}
+	return time.Now().In(loc)
+}
+
+func normalizeHeaders(headers map[string]string) map[string]string {
+	if len(headers) == 0 {
+		return map[string]string{}
+	}
+	normalized := make(map[string]string, len(headers))
+	for key, value := range headers {
+		k := strings.ToLower(strings.TrimSpace(key))
+		v := strings.TrimSpace(value)
+		if k == "" || v == "" {
+			continue
+		}
+		normalized[k] = v
+	}
+	return normalized
+}
